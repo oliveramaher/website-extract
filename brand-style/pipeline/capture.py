@@ -1,4 +1,5 @@
 """Public homepage capture and offline single-file assembly."""
+import os
 import base64,json,re,subprocess,tempfile
 
 def visual_track(body,mime):
@@ -80,7 +81,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
             raise ValueError('Challenge or insufficient visible content')
         (folder/'live.json').write_text(json.dumps(info))
         p.screenshot(path=folder/'preview.jpg',quality=72,timeout=10000)
-    raw=response.text()
+    raw=(folder/'source.html').read_text() if service else response.text()
     (folder/'source.html').write_text(raw)
     # Lazy carousels may never intersect the viewport. Let Chromium resolve their
     # declared sources in the same page context, independent of scroll distance.
@@ -92,6 +93,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
             const img=new Image();img.src=url;return img.decode()
           })),new Promise(r=>setTimeout(r,8000))])
         }""",deferred)
+    budget=4_000_000 if service and os.getenv('BROWSER_SMALL') else 65_000_000
     resources={}
     for r in list(responses):
         if not r.ok or r.request.resource_type not in ('stylesheet','script','image','font','media'):continue
@@ -103,6 +105,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
             body=r.body()
             if r.status==206 and r.headers.get('content-range')!=f'bytes 0-{len(body)-1}/{len(body)}':continue
             if body:resources[r.url]=(mime,body)
+            if service and sum(len(v) for _,v in resources.values())>budget:break
         except Exception as e:print(str(e)[:90])
     # Collect responsive variants and inactive template imagery.
     refs=p.evaluate("""()=>[...document.querySelectorAll('img,source')].flatMap(e=>[e.getAttribute('src'),...(e.getAttribute('srcset')||'').split(',').map(x=>x.trim().split(' ')[0])]).filter(Boolean)""")
@@ -130,7 +133,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
                 print('Unavailable visual track',key[:100],str(exc)[:80])
                 del resources[key]
     print('Observed',len(observed),'media URLs, missing',len(observed-resources.keys()))
-    if service and sum(len(data) for mime,data in resources.values())>65_000_000:raise ValueError('Page resource limit')
+    if service and sum(len(data) for mime,data in resources.values())>budget:raise ValueError('Page resource limit')
     log={k:[m,len(body)] for k,(m,body) in resources.items()}
     (folder/'media.json').write_text(json.dumps({'saved':log,'missing':sorted(observed-resources.keys())},indent=1))
     def data(key):

@@ -1,6 +1,7 @@
 """Bound each capture in a child process. Do not pass server secrets into the browser."""
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from .network import normalize
 
 def child(module, args, folder, timeout=100):
     env={k:os.environ[k] for k in ('PATH','HOME','TMPDIR','LANG','PLAYWRIGHT_BROWSERS_PATH','SYSTEMROOT') if k in os.environ}
+    if shutil.disk_usage(DATA).free<550_000_000:
+        env['BROWSER_SMALL']='1'
     with (folder/'job.log').open('w+') as log:
         proc=subprocess.Popen([sys.executable,'-Bu','-m',module,*args,str(folder)],cwd=ROOT,
                               env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)

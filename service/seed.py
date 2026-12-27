@@ -16,14 +16,19 @@ def record(path):
 
 
 def seed(target,jobs):
-    queue=iter(dict.fromkeys((ROOT/'sites.txt').read_text().split()))
+    saved=DATA/'batch.json'
+    previous=json.loads(saved.read_text()) if saved.exists() else []
+    hosts_first=[urlsplit(item['url']).hostname for item in previous]
+    queue=iter(dict.fromkeys(hosts_first+(ROOT/'sites.txt').read_text().split()))
     accepted={}
     hosts=set()
     def process(host):
         url='https://'+host+'/'
         file=DATA/(key(url)+'.zip')
         if not file.exists() or time.time()-record(file)['created']>WEEK:
-            if shutil.disk_usage(DATA).free<500_000_000:raise OSError('Disk reserve')
+            while shutil.disk_usage(DATA).free<120_000_000:
+                print('Paused for disk reserve',flush=True)
+                time.sleep(20)
             file=local_capture(url)
         return record(file),file.stat().st_size
     with futures.ThreadPoolExecutor(jobs) as pool:
