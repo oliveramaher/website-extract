@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Section library</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui;color:#17233b;background:#eef0f4}button,select,input,textarea,a{font:inherit;color:inherit}button,select,a{border-radius:8px;cursor:pointer;background:white;border:1px solid #d5dbe4;padding:8px 12px;text-decoration:none}button:hover,a:hover{background:#edf1ff}header,nav,summary,.line{display:flex;align-items:center;gap:8px}header{padding:15px 20px;background:white;border-bottom:1px solid #d5dbe4;flex-wrap:wrap}strong{font-size:18px;letter-spacing:-.7px;margin-right:12px}#part{max-width:290px}#save{background:#234bd8;color:white;border:1px solid #234bd8}header span{flex:1}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:calc(100dvh - 70px)}
+aside{background:white;border-left:1px solid #d5dbe4;overflow:auto;padding:0 18px 30px}
+nav{position:sticky;top:0;background:white;z-index:2;padding:18px 0 12px;border-bottom:1px solid #e6e9ef}nav button{flex:1;border:0;padding:7px;background:#f3f5f9}button.on{color:#234bd8;background:#e6ecff}
+label{display:block;color:#54627a;font-size:12px;margin:12px 0 4px;overflow-wrap:anywhere}input:not([type=color],[type=checkbox]),textarea{width:100%;border:1px solid #d5dbe4;border-radius:7px;color:#15233d;padding:8px;font-size:14px}textarea{resize:vertical;display:block}details{margin:10px 0;border:1px solid #dce1ea;padding:11px;border-radius:10px}summary{cursor:pointer;font-weight:600;justify-content:space-between}summary:after{content:'+'}details[open] summary:after{content:'−'}details button{margin-top:9px;font-size:12px}h3{margin:22px 0 10px;font-size:14px}.line{justify-content:space-between;margin:9px 0}.line input[type=color]{height:34px;width:62px;border:0;background:white;cursor:pointer}#stage{min-width:0;padding:18px;display:flex;flex-direction:column;overflow:auto}#viewport{flex:1;min-height:400px;border:0;width:100%;margin:auto;box-shadow:0 4px 18px #0001;background:white;border-radius:9px}#status{font-size:12px;color:#53617a;margin:0 0 12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}p{color:#54627a;font-size:13px}@media(max-width:850px){main{display:block;height:auto}aside{border-left:none}#viewport{min-height:600px}#part{max-width:235px}header{padding:12px}}
+</style>
+<header><strong>Section library</strong><select id="site"></select><select id="part"></select><span></span><button id="phone">Mobile</button><button id="reset">Reset</button><button id="copy">Copy HTML</button><button id="save">Download HTML</button></header>
+<main><div id="stage"><div id="status"></div><iframe sandbox="allow-scripts allow-same-origin" id="viewport" title="Isolated section"></iframe></div>
+<aside><nav><button class="on">Content</button><button>Colors</button><button>Structure</button></nav><div id="fields"></div></aside></main>
+<script>
+const library=LIBRARY_JSON
+const $=s=>document.querySelector(s),site=$('#site'),part=$('#part'),fields=$('#fields'),view=$('#viewport')
+let raw,info,values,css,tab=0,job,serial=0
+function el(parent,tag,text){const n=document.createElement(tag);if(text!=null)n.textContent=text;parent.append(n);return n}
+function options(){part.replaceChildren();library[site.value].forEach((x,i)=>part.add(new Option(String(i+1).padStart(2,'0')+'  '+x.title,i)));part.value=Math.max(0,library[site.value].findIndex(x=>x.lists.questions||/frequently asked/i.test(x.title)));load()}
+async function load(){
+ const step=++serial;clearTimeout(job)
+ info=library[site.value][part.value]
+ const bytes=Uint8Array.from(atob(info.source),c=>c.charCodeAt(0))
+ const content=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+ if(step!==serial)return
+ raw=content
+ values=JSON.parse(raw.match(/id="chunk-values">([\s\S]*?)<\/script>/)[1])
+ css=raw.match(/id="chunk-palette">([\s\S]*?)<\/style>/)[1]
+ $('#status').textContent=info.nativeApp?'Interactive component · Original application runtime · Edits apply after startup':'Standalone section · Editable HTML template'
+ draw();preview()
+}
+function source(){return raw.replace(/(id="chunk-values">)[\s\S]*?(<\/script>)/,(_,a,b)=>a+JSON.stringify(values,null,2).replaceAll('<','\\u003c')+b).replace(/(id="chunk-palette">)[\s\S]*?(<\/style>)/,(_,a,b)=>a+css+b)}
+function preview(){
+ // about:srcdoc is not hierarchical, so app routers cannot resolve root paths.
+ const shim='<script>for(const m of ["replaceState","pushState"]){const save=history[m].bind(history);history[m]=(s,t)=>save(s,t)}const NativeURL=URL;window.URL=class extends NativeURL{constructor(path,base){super(path,String(base).startsWith("about:")?"file:///":base)}}<\/script>'
+ view.srcdoc=source().replace('<head>','<head>'+shim)
+}
+function later(){clearTimeout(job);job=setTimeout(preview,420)}
+function field(parent,obj,key){
+ const v=obj[key]
+ if(key==='variant'||key==='id'&&!v)return
+ const l=el(parent,'label',key.replaceAll('_',' '))
+ const t=el(l,typeof v==='string'&&v.length>54?'textarea':'input')
+ if(typeof v==='boolean'){t.type='checkbox';t.checked=v}
+ else {t.value=v;if(t.localName==='textarea')t.rows=Math.min(8,Math.ceil(v.length/33))}
+ t.oninput=()=>{obj[key]=t.type==='checkbox'?t.checked:t.value;later()}
+}
+function draw(){
+ fields.replaceChildren()
+ if(tab===2){
+   el(fields,'p','The structure uses named fields and a single template for each repeating pattern. Download HTML includes the renderer, styles and assets.')
+   el(fields,'pre',info.shape);return
+ }
+ if(tab===1){
+   el(fields,'p','Shared color variables. These include supporting styles and responsive states.')
+   for(const [_,key,color] of css.matchAll(/--extract-(\w+): (#[a-f0-9]+);/gi)){
+     let hex=color.slice(1);if(hex.length<=4)hex=[...hex].map(c=>c+c).join('')
+     const row=el(fields,'div');row.className='line'
+     el(row,'span',key)
+     const code=el(row,'code',color),input=el(row,'input');input.type='color';input.value='#'+hex.slice(0,6)
+     input.oninput=()=>{code.textContent=input.value+hex.slice(6);css=css.replace(new RegExp('--extract-'+key+': #[a-f0-9]+;','i'),'--extract-'+key+': '+code.textContent+';');later()}
+   }return
+ }
+ if(!values.questions){
+   el(fields,'button','Use placeholder copy').onclick=()=>{
+     function neutral(item){
+       for(const [key,value] of Object.entries(item)){
+         if(Array.isArray(value)){value.forEach(neutral);continue}
+         if(typeof value!=='string'||/^(id|src|srcset|poster)/.test(key))continue
+         if(key.startsWith('href')){item[key]='#';continue}
+         const words='Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua'.split(' ')
+         item[key]=Array.from({length:Math.max(1,value.trim().split(/\s+/).length)},(_,i)=>words[i%words.length]).join(' ')
+       }
+     }
+     neutral(values);draw();preview()
+   }
+   el(fields,'p','Replaces editable strings and link targets. Artwork and app-generated content may still identify the source.')
+ }
+ if(values.questions){
+   el(fields,'button','Use example questions').onclick=()=>{values.heading='Frequently asked questions';values.questions=sample();draw();preview()}
+ }
+ for(const key in values)if(!Array.isArray(values[key]))field(fields,values,key)
+ for(const [key,list] of Object.entries(values).filter(x=>Array.isArray(x[1]))){
+   el(fields,'h3',key+' · '+list.length)
+   list.forEach((v,i)=>{
+     const d=el(fields,'details');el(d,'summary',(i+1)+' · '+String(v.question||v.link||v.text||v.heading||key).slice(0,34))
+     for(const k in v)field(d,v,k)
+     if(list.length>1)el(d,'button','Remove').onclick=()=>{list.splice(i,1);draw();preview()}
+   })
+   el(fields,'button','+ Add item').onclick=()=>{const v={...list.at(-1)};if(v.id)v.id='';if(v.question){v.question='New question';v.answer='New answer';v.open=false}list.push(v);draw();preview();fields.querySelectorAll('details')[Object.values(values).filter(Array.isArray).slice(0,Object.values(values).filter(Array.isArray).indexOf(list)+1).reduce((n,k)=>n+k.length,0)-1].open=true}
+ }
+}
+function sample(){return ['How do I get started?','Can I change my plan?','Where can I find more information?'].map((question,i)=>({question,answer:['Choose a project and open it to begin.','Yes. You can update your plan from your account settings.','Visit the help center for guides and examples.'][i],open:false,id:''}))}
+for(const k in library)site.add(new Option(k,k))
+site.onchange=options;part.onchange=load;$('#reset').onclick=load
+$('#phone').onclick=()=>{view.style.maxWidth=view.style.maxWidth?'':'390px';$('#phone').textContent=view.style.maxWidth?'Desktop':'Mobile'}
+$('#save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([source()],{type:'text/html'}));a.download='section-'+(+part.value+1)+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(source());$('#copy').textContent='Copied';setTimeout(()=>$('#copy').textContent='Copy HTML',1300)}catch{const d=el(document.body,'dialog'),t=el(d,'textarea');t.value=source();el(d,'button','Close').onclick=()=>d.remove();d.showModal();t.select()}}
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{document.querySelector('nav .on').classList.remove('on');b.classList.add('on');tab=i;draw()})
+options()
+</script></html>
