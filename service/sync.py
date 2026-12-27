@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import time
+import zipfile
+from urllib.parse import urlsplit
 from .paths import DATA
 from .cloud import Cloud,verify_upload
 
@@ -16,6 +18,20 @@ def sync(kind, target, jobs):
     pending={}
     failed=set()
     suffix='.zip' if kind=='page' else '.design.zip'
+    checked={}
+    def current(file,info):
+        stat=file.stat()
+        marker=(stat.st_ino,stat.st_size,stat.st_mtime_ns)
+        if file not in checked or marker!=checked[file][0]:
+            with zipfile.ZipFile(file) as z:
+                record=json.loads(z.read('record.json'))
+            if record['created']!=info['created'] or record['id']!=info['id']:
+                return False
+            if any(urlsplit(record[k]).query for k in ('url','final_url')):
+                raise ValueError('Cannot publish a URL with query parameters')
+            checked[file]=(marker,hashlib.sha256(file.read_bytes()).hexdigest())
+        return True
+
     def upload(info,file):
         return verify_upload(cloud,kind+'/'+info['id'],file.read_bytes(),info['created'])
     start=time.monotonic()
@@ -26,8 +42,8 @@ def sync(kind, target, jobs):
             for info in batch[:target]:
                 ident=info['id']
                 file=DATA/(ident+suffix)
-                if not file.exists():continue
-                if ident in verified and verified[ident]['created']==info['created']:
+                if not file.exists() or not current(file,info):continue
+                if ident in verified and verified[ident]['sha256']==checked[file][1]:
                     ready+=1
                     continue
                 if ident in failed or ident in (v['id'] for v in pending.values()):continue

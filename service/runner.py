@@ -12,6 +12,7 @@ from .network import normalize
 
 def child(module, args, folder, timeout=100):
     env={k:os.environ[k] for k in ('PATH','HOME','TMPDIR','LANG','PLAYWRIGHT_BROWSERS_PATH','SYSTEMROOT') if k in os.environ}
+    env['EXTRACT_DATA']=str(DATA)
     if shutil.disk_usage(DATA).free<550_000_000:
         env['BROWSER_SMALL']='1'
     with (folder/'job.log').open('w+') as log:
