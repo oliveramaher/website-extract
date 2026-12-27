@@ -28,6 +28,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
     responses=[]
     observed=set()
     pending=set()
+    finished=set()
     def track(req):
         if req.resource_type in ('image','media') and req.url.startswith(('http://','https://')):
             pending.add(req)
@@ -35,6 +36,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
     p.on('request',track)
     p.on('requestfinished',lambda req:pending.discard(req))
     p.on('requestfailed',lambda req:pending.discard(req))
+    p.on('requestfinished',lambda req:finished.add(req))
     p.on('response',lambda r:responses.append(r))
     response=p.goto(url,wait_until='domcontentloaded',timeout=35000 if service else 150000)
     if service and (not response or not response.ok or 'html' not in response.headers.get('content-type','')):
@@ -96,6 +98,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
     budget=4_000_000 if service and os.getenv('BROWSER_SMALL') else 65_000_000
     resources={}
     for r in list(responses):
+        if service and r.request not in finished:continue
         if not r.ok or r.request.resource_type not in ('stylesheet','script','image','font','media'):continue
         if r.request.resource_type=='script' and urlsplit(r.url).netloc!=urlsplit(url).netloc:
             if not service or any(part in r.url.lower() for part in ('analytics','doubleclick','gtag','pixel.js','gtm.js','hotjar','sentry','segment.io')):continue
