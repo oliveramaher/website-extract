@@ -17,6 +17,10 @@ def inspect_offline(browser, file):
     try:
         page.goto(file.resolve().as_uri(),wait_until='domcontentloaded',timeout=15000)
         page.wait_for_timeout(900)
+        page.evaluate('scrollTo({top:document.documentElement.scrollHeight,behavior:"instant"})')
+        page.wait_for_timeout(750)
+        page.evaluate('scrollTo({top:0,behavior:"instant"})')
+        page.wait_for_timeout(950)
         return page.evaluate("""()=>({text:document.body.innerText.trim().slice(0,2500),
           height:document.documentElement.scrollHeight,images:document.images.length,
           broken:[...document.images].filter(e=>e.offsetWidth&&e.complete&&!e.naturalWidth).length})""")
@@ -37,7 +41,7 @@ def capture(url, folder):
         except Exception:
             offline={'text':''}
         mode='interactive'
-        if score(offline)<0.65 or len(offline['text'])<30:
+        if score(offline)<0.65 or len(offline['text'])<30 or offline.get('height',0)<live['height']*0.45:
             fallback=inspect_offline(b,folder/'snapshot.html')
             if score(fallback)>score(offline):
                 mode='rendered'

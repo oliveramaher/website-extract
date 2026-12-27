@@ -197,7 +197,7 @@ BUNDLE = r"""([html,url,css,assets])=>{
      if(e.matches('template')){process(e.content);continue}
      if(e.matches('link')){
        const key=abs(e.getAttribute('href'))
-       if(css[key]&&e.rel==='stylesheet'){
+       if(css[key]&&e.relList.contains('stylesheet')){
          const style=doc.createElement('style');style.dataset.archive=e.getAttribute('href');style.textContent=css[key];e.replaceWith(style)
        }else if(!['canonical','alternate'].includes(e.rel))e.remove()
        continue
