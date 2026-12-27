@@ -3,12 +3,13 @@ import secrets
 import zipfile
 from typing import Annotated,Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Query, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
 from pydantic import BaseModel,ConfigDict,Field,field_validator
 
-from . import artifacts, store
+from . import artifacts, catalog, store
+from .search import search, summary
 from .design_batch import generate
 from .cloud import config
 from .network import normalize
@@ -147,3 +148,26 @@ def get_asset(ident:ID,asset_id:Annotated[str,Path(pattern=r'^[a-f0-9]{24}$')],b
     page,design=design_files(ident,background)
     try:return download(artifacts.asset(page,design,asset_id),asset_id)
     except KeyError:raise HTTPException(404,'Asset unavailable')
+
+
+@app.get('/v1/library',operation_id='list_library')
+def library():
+    """Browse the indexed batch. A new individual capture does not replace a curated example."""
+    sites=catalog.load()
+    return dict(count=len(sites), sections=sum(len(s['sections']) for s in sites),
+                sites=[summary(s) for s in sites])
+
+
+@app.get('/v1/search',operation_id='find_design_examples')
+def find(q:Annotated[str,Query(max_length=280)]='',kind:Literal['section','site']='section',
+         role:Annotated[str|None,Query(max_length=40)]=None,
+         similar_to:Annotated[str|None,Query(pattern=r'^[a-f0-9]{32}$')]=None,
+         section:Annotated[int|None,Query(ge=1,le=30)]=None,
+         limit:Annotated[int,Query(ge=1,le=30)]=8):
+    """Provide a text query or similar_to ID. Add section for a specific example. Paths return the reference."""
+    if bool(q.strip())==bool(similar_to) or (section and not similar_to) or (role and kind=='site'):
+        raise HTTPException(422,'Use q or similar_to. Section requires similar_to. Role applies to sections only.')
+    try:
+        return search(catalog.load(),q.strip(),kind,role,similar_to,section,limit)
+    except KeyError as exc:
+        raise HTTPException(404,exc.args[0])

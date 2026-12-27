@@ -11,6 +11,15 @@ export default {
     const hex = Array.from(digest, c=>c.toString(16).padStart(2,"0")).join("")
     if (hex !== env.TOKEN_HASH) return status(403)
     const {pathname} = new URL(request.url)
+    if (pathname === "/v1/embed" && request.method === "POST") {
+      const size=Number(request.headers.get("Content-Length"))
+      if (!size || size > 65536) return status(413)
+      const input=await request.json()
+      if (!Array.isArray(input) || !input.length || input.length>32 ||
+          input.some(t=>typeof t!=="string" || t.length>768)) return status(400)
+      const result=await env.AI.run("@cf/baai/bge-small-en-v1.5",{text:input})
+      return Response.json(result.data,{headers})
+    }
     if (!/^\/v1\/(page|design|index)\/[a-f0-9]{32}(\/[a-f0-9]{64}\/\d{1,2})?$/.test(pathname)) return status(404)
     const key = pathname.slice(1)
     if (request.method === "PUT") {
