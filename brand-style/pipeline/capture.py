@@ -111,6 +111,31 @@ def run(browser,url,folder,*,whole_only=False,service=False):
             if body:resources[r.url]=(mime,body)
             if service and sum(len(v) for _,v in resources.values())>budget:break
         except Exception as e:print(str(e)[:90])
+    # Recover video requests that ended with only a byte range. Keep retries in
+    # Chromium so service traffic still crosses the checked, budgeted proxy.
+    if service:
+        retry=sorted(k for k in observed-resources.keys() if k.startswith('https://')
+                     and re.search(r'\.(mp4|webm|mov)(?:[?#]|$)',k,re.I))[:5]
+        if retry:
+            start=len(responses)
+            try:
+                p.evaluate("""async urls=>Promise.allSettled(urls.map(async url=>{
+                  const r=await fetch(url,{credentials:"omit",signal:AbortSignal.timeout(9500)})
+                  if(!r.ok||Number(r.headers.get('content-length'))>25000000){
+                    await r.body?.cancel()
+                    return
+                  }
+                  await r.arrayBuffer()
+                })).then(()=>null)""",retry)
+                for r in responses[start:]:
+                    if r.url not in retry or r.request.resource_type!='fetch' or r.status!=200:continue
+                    mime=r.headers.get('content-type','').split(';')[0]
+                    if mime not in ('video/mp4','video/quicktime','video/webm'):continue
+                    body=r.body()
+                    if body and sum(len(v) for _,v in resources.values())+len(body)<=budget:
+                        resources[r.url]=(mime,body)
+            except Exception as exc:
+                print('Incomplete media retry',type(exc).__name__)
     # Collect responsive variants and inactive template imagery.
     refs=p.evaluate("""()=>[...document.querySelectorAll('img,source')].flatMap(e=>[e.getAttribute('src'),...(e.getAttribute('srcset')||'').split(',').map(x=>x.trim().split(' ')[0])]).filter(Boolean)""")
     for key,(mime,body) in resources.items():
