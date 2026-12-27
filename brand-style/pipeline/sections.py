@@ -1,6 +1,7 @@
 """Detect live section boundaries and isolate runnable DOM trees."""
 import base64,json,re,sys
 from pathlib import Path
+from disclosures import ACCORDION
 from playwright.sync_api import sync_playwright
 from variables import REPEATS,BINDINGS,RENDER,encode,extract_sources,build
 
@@ -270,16 +271,7 @@ def compile_region(page,folder,index,source,sections,plans):
     if not app:
         tail='<script>'+behavior(doc,plans.get(str(index)),folder)+'</script>'
         if 'data-slot="accordion-trigger"' in chunk['shape'] or 'accordion-trigger' in str(chunk['loops']):
-            tail+='''<script>
-            for(const button of document.querySelectorAll('[data-slot=accordion-trigger]')){
-              const row=button.closest('[data-slot=accordion-item]')
-              button.addEventListener('click',()=>{
-                const open=button.ariaExpanded!=='true'
-                button.setAttribute('aria-expanded',String(open))
-                for(const node of [row,...row.querySelectorAll('[data-state]')])node.dataset.state=open?'open':'closed'
-              })
-            }
-            </script>'''
+            tail+='<script>'+ACCORDION+'</script>'
         tail+=controller(source,chunk['shape'])
         selectors=plans.get('reveal',[])
         if selectors:

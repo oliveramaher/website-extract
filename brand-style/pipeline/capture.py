@@ -17,6 +17,7 @@ def visual_track(body,mime):
 
 from urllib.parse import urljoin,urlsplit
 from pathlib import Path
+from disclosures import offline_accordion
 from playwright.sync_api import sync_playwright
 here=Path(__file__).parent
 def run(browser,url,folder,*,whole_only=False,service=False):
@@ -175,13 +176,14 @@ def run(browser,url,folder,*,whole_only=False,service=False):
         copy.querySelectorAll('script,iframe,object,embed,base,meta[http-equiv]').forEach(x=>x.remove())
         return '<!doctype html>'+copy.outerHTML}''')
         static=p.evaluate(BUNDLE,[rendered,url,styles,media])
-        (folder/'snapshot.html').write_text(static)
+        (folder/'snapshot.html').write_text(offline_accordion(static))
     p.close()
     prepare(folder)
 def prepare(folder):
     doc=(folder/'bundle.html').read_text()
     runtime=RUNTIME
-    (folder/'page.html').write_text(doc.replace('<script ', '<script>'+runtime+'</script><script ',1))
+    doc=doc.replace('<script ', '<script>'+runtime+'</script><script ',1)
+    (folder/'page.html').write_text(offline_accordion(doc))
 
 
 BUNDLE = r"""([html,url,css,assets])=>{

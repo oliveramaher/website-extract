@@ -65,3 +65,24 @@ class DesignTests(unittest.TestCase):
             view.locator('summary').first.click()
             self.assertTrue(view.locator('details').first.evaluate('el=>el.open'))
             browser.close()
+
+    def test_accordion_respects_existing_handlers(self):
+        from disclosures import offline_accordion
+        markup = """<html><body><div data-slot="accordion-item">
+          <button data-slot="accordion-trigger" aria-expanded="false">More</button>
+          <div data-slot="accordion-content" data-state="closed">Details</div>
+        </div></body></html>"""
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            view = browser.new_page(offline=True)
+            view.set_content(offline_accordion(markup))
+            trigger = view.locator('button')
+            for target in ['true','false']:
+                trigger.click()
+                view.wait_for_function('state=>document.querySelector("button").ariaExpanded===state',arg=target,timeout=2000)
+            trigger.evaluate("el=>el.onclick=()=>el.ariaExpanded='true'")
+            trigger.click()
+            view.wait_for_timeout(120)
+            self.assertEqual(trigger.get_attribute('aria-expanded'), 'true')
+            self.assertEqual(view.locator('[data-slot=accordion-content]').get_attribute('data-state'), 'closed')
+            browser.close()
