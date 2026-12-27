@@ -25,7 +25,7 @@ def seed(target,jobs):
     def process(host):
         url='https://'+host+'/'
         file=DATA/(key(url)+'.zip')
-        if not file.exists() or time.time()-record(file)['created']>WEEK:
+        if not file.exists() or time.time()-record(file)['created']>=WEEK or record(file)['mode']=='source':
             while shutil.disk_usage(DATA).free<120_000_000:
                 print('Paused for disk reserve',flush=True)
                 time.sleep(20)

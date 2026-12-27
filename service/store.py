@@ -1,6 +1,5 @@
 """One cache key per normalized URL, separate life cycles for pages and designs."""
 from contextlib import contextmanager
-import hashlib
 import io
 import json
 import logging
@@ -72,7 +71,7 @@ def download(ident,kind='page',created=None):
 def publish(file,kind):
     cloud=Cloud()
     info=metadata(file)
-    if not cloud.enabled or urlsplit(info['url']).query or urlsplit(info['final_url']).query:
+    if info['mode']=='source' or not cloud.enabled or urlsplit(info['url']).query or urlsplit(info['final_url']).query:
         return
     try:
         cloud.put(kind+'/'+info['id'],file.read_bytes(),info['created'])
@@ -87,4 +86,7 @@ def extract(url,refresh=False):
             file,source=download(ident)
             if file:return file,source
         with browser_slot():
-            return local_capture(url),'capture'
+            previous=path_for(ident,'page')
+            retain=previous.exists() and valid(previous,ident) and metadata(previous)['mode']!='source'
+            file=local_capture(url,allow_source=True,retain_previous=retain)
+            return (previous,'retained') if file is None else (file,'capture')

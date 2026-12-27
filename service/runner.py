@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from .paths import DATA, ROOT, key
 from .network import normalize
+from .source import salvage
 
 
 def child(module, args, folder, timeout=100):
@@ -30,11 +31,17 @@ def child(module, args, folder, timeout=100):
             raise RuntimeError(next((v[:180] for v in reversed(lines) if 'Error:' in v),'Browser job failed'))
 
 
-def local_capture(url):
+def local_capture(url, *, allow_source=False, retain_previous=False):
     url=normalize(url)
     target=DATA/(key(url)+'.zip')
     with tempfile.TemporaryDirectory(dir=DATA) as tmp:
         folder=Path(tmp)
-        child('service.job',[url],folder,140)
+        try:
+            child('service.job',[url],folder,140)
+        except (RuntimeError, TimeoutError):
+            if not allow_source or not salvage(folder,url):
+                raise
+            if retain_previous:
+                return None
         (folder/'page.zip').replace(target)
     return target

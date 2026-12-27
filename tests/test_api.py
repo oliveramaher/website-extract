@@ -49,3 +49,25 @@ class APITests(unittest.TestCase):
             result=self.client.get(f'/v1/pages/{self.ident}')
             self.assertEqual(result.json()['cache'],'cloudflare')
             self.assertEqual(self.file.read_bytes(),raw)
+
+    def test_source_only_recovery(self):
+        from service.source import salvage
+        folder = Path(self.dir.name)
+        (folder/'source.html').write_text('<html>Original</html>')
+        self.assertFalse(salvage(folder,self.url))
+        (folder/'url.txt').write_text(self.url)
+        (folder/'live.json').write_text(json.dumps(dict(title='Original',height=1000)))
+        self.assertTrue(salvage(folder,self.url))
+        (folder/'page.zip').replace(self.file)
+        response=self.client.post('/v1/extract',json={'url':self.url})
+        self.assertEqual(response.headers['x-mode'],'source')
+        self.assertIn('source.html',response.headers['content-disposition'])
+        self.assertEqual(response.text,'<html>Original</html>')
+        self.assertEqual(self.client.get(f'/v1/pages/{self.ident}/sections').status_code,409)
+
+    def test_partial_refresh_keeps_the_working_archive(self):
+        with patch('service.store.local_capture',return_value=None) as capture:
+            response=self.client.post('/v1/extract',json={'url':self.url,'refresh':True})
+            capture.assert_called_once_with(self.url,allow_source=True,retain_previous=True)
+            self.assertEqual(response.headers['x-cache'],'retained')
+            self.assertEqual(response.text,'offline')

@@ -74,6 +74,9 @@ def download(data,filename,headers=None):
 def result(file,where,name=None):
     info=store.metadata(file)
     headers={'X-Capture-ID':info['id'],'X-Cache':where,'X-Mode':info['mode']}
+    if info['mode']=='source' and name=='page.html':
+        name='source.html'
+        headers['X-Capture-Warning']='Offline replay unavailable. Original source returned.'
     if name is None:return JSONResponse({**info,'cache':where},headers=headers)
     if name=='page.zip':return download(file.read_bytes(),name,headers)
     with zipfile.ZipFile(file) as z:
@@ -107,6 +110,8 @@ def design_files(ident,background):
     page,_=get_page(ident)
     with store.lock(ident):
         info=store.metadata(page)
+        if info['mode']=='source':
+            raise HTTPException(409,'Only source HTML is available. Refresh the capture to retry offline replay.')
         design,where=store.download(ident,'design',info['created'])
         if design is None:
             with store.browser_slot():
