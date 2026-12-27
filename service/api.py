@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
 from pydantic import BaseModel,ConfigDict,Field,field_validator
 
-from . import store
+from . import artifacts, store
+from .design_batch import generate
 from .cloud import config
 from .network import normalize
 
@@ -96,3 +97,53 @@ def describe(ident:ID):
 @app.get('/v1/pages/{ident}/files/{name}',operation_id='download_page_file')
 def files(ident:ID,name:FileName):
     return result(*get_page(ident),name)
+
+
+Number=Annotated[int,Path(ge=1,le=30)]
+
+
+def design_files(ident,background):
+    page,_=get_page(ident)
+    with store.lock(ident):
+        info=store.metadata(page)
+        design,where=store.download(ident,'design',info['created'])
+        if design is None:
+            with store.browser_slot():
+                design=generate(ident)
+            background.add_task(store.publish,design,'design')
+    return page,design
+
+
+@app.get('/v1/pages/{ident}/sections',operation_id='list_sections')
+def sections(ident:ID,background:BackgroundTasks):
+    """Analyze the offline DOM on first use. Reports candidate boundaries, styles, counts and skipped regions."""
+    _,design=design_files(ident,background)
+    return store.metadata(design)
+
+
+@app.get('/v1/pages/{ident}/sections/{number}',operation_id='section_reference')
+def section(ident:ID,number:Number,background:BackgroundTasks,
+            output:Literal['reference','structure','values','html','zip']='reference'):
+    """Request a JSON reference, separate fields, standalone HTML, or editable ZIP. Scripts may differ from the whole page."""
+    page,design=design_files(ident,background)
+    info=next((x for x in store.metadata(design)['sections'] if x['number']==number),None)
+    if not info:raise HTTPException(404,'Section not found')
+    result=artifacts.reference(page,design,info,output)
+    if output=='reference':return result
+    if output=='values':return Response(result,media_type='application/json')
+    return download(result,{'structure':'structure.html','html':'index.html','zip':'section.zip'}[output])
+
+
+@app.get('/v1/pages/{ident}/design/{name}',operation_id='design_file')
+def design_resource(ident:ID,name:Literal['palette.css','styles.css','assets.json'],background:BackgroundTasks):
+    """Stylesheets and assets are shared by all sections on a page."""
+    _,design=design_files(ident,background)
+    with zipfile.ZipFile(design) as z:
+        return download(z.read(name),name)
+
+
+@app.get('/v1/pages/{ident}/assets/{asset_id}',operation_id='asset_bytes')
+def get_asset(ident:ID,asset_id:Annotated[str,Path(pattern=r'^[a-f0-9]{24}$')],background:BackgroundTasks):
+    page,design=design_files(ident,background)
+    try:return download(artifacts.asset(page,design,asset_id),asset_id)
+    except KeyError:raise HTTPException(404,'Asset unavailable')

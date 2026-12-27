@@ -1,0 +1,67 @@
+"""Offline end-to-end fixture. Uses the same Chromium engine as the service."""
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+from playwright.sync_api import sync_playwright
+from service import artifacts, design, store
+from service.paths import key
+
+PAGE = """<!doctype html><html><head><style>
+:root {--accent: #ff8866} h1 {color: var(--accent)}
+section {min-height: 200px} details {padding: 15px}
+</style></head><body><main>
+<section><h1>A useful product</h1><p>Get started</p><img src="data:image/png;base64,QUJD"></section>
+<section><h2>Common questions</h2>
+<details><summary>Is it free?</summary><p>Yes, <a href="/info">learn more</a> here.</p></details>
+<details><summary>Any limits?</summary><p>Five per day.</p></details>
+</section></main></body></html>"""
+
+
+class DesignTests(unittest.TestCase):
+    def test_selectors_and_urls_are_preserved(self):
+        resources = design.Resources()
+        css = resources.css('#abc { fill: url(#abc); color: #abc; }')
+        self.assertIn('#abc { fill: url(#abc);', css)
+        self.assertIn('color: var(--swatch-1)', css)
+
+    def test_editable_export(self):
+        url = 'https://example.org/'
+        with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+            folder = Path(tmp)
+            page, pack = folder/'example.zip', folder/'design.zip'
+            with zipfile.ZipFile(page, 'w') as archive:
+                archive.writestr('page.html', PAGE)
+            browser = pw.chromium.launch()
+            design.analyze(browser, folder, dict(url=url,id=key(url),mode='rendered'), page)
+            hero, faq = store.metadata(pack)['sections']
+            self.assertEqual(faq['role'], 'faq')
+            self.assertEqual(artifacts.asset(page, pack, hero['assets'][0]), b'ABC')
+            ref = artifacts.reference(page, pack, faq, 'reference')
+            self.assertIn('data-repeat', ref['structure'])
+            self.assertIn('Is it free?', json.dumps(ref['values']))
+            self.assertNotIn('Is it free?', ref['structure'])
+            self.assertIn('--swatch-', ref['palette'])
+            standalone = artifacts.reference(page, pack, faq, 'html')
+            bundle = artifacts.reference(page, pack, faq, 'zip')
+            with zipfile.ZipFile(io.BytesIO(bundle)) as z:
+                z.extractall(folder)
+            def rebuild():
+                subprocess.run([sys.executable,'-B','build.py'],cwd=tmp,check=True)
+            rebuild()
+            self.assertEqual(standalone, (folder/'index.html').read_bytes())
+            values = folder/'values.json'
+            values.write_text(values.read_text().replace('Is it free?', 'Edited question'))
+            rebuild()
+            view = browser.new_page(offline=True)
+            view.goto((folder/'index.html').as_uri())
+            self.assertIn('Edited question', view.locator('body').inner_text())
+            self.assertNotIn('A useful product', view.locator('body').inner_text())
+            view.locator('summary').first.click()
+            self.assertTrue(view.locator('details').first.evaluate('el=>el.open'))
+            browser.close()
