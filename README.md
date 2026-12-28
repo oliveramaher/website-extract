@@ -92,8 +92,11 @@ The first command picks up to 100 successful homepages with distinct final hosts
 python -m service.seed --target 100 --jobs 2
 python -m service.design_batch 100
 python -m service.catalog
+python -m service.gallery
 python -m service.audit
 ```
+
+Open `data/Library.html` to browse the original homepage screenshots offline. Filter by section, search headings, or select a row to copy a ZIP download command. The gallery embeds private previews. Keep it out of Git.
 
 For a smaller trial, change both counts. If a batch cannot reach the target, add more hosts before continuing. Use the [Cloudflare setup](cloudflare/README.md) to sync privately and enable embeddings. The cache uses a seven-day lifetime. Run the batch again to replenish expired entries. There is no scheduled crawler.
 
