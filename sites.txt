@@ -1,3 +1,4 @@
+apple.com brittanychiang.com leerob.com cassidoo.co joshwcomeau.com
 filterfinch.com bettercampus.com chat2l.com knowt.com fastlane.ai
 www.python.org vite.dev react.dev vuejs.org svelte.dev
 astro.build www.typescriptlang.org go.dev rust-lang.org www.ruby-lang.org

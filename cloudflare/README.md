@@ -28,14 +28,14 @@ PY
 After the [local batch](../README.md#build-a-library) completes, run the following from the repository root. Use the same target count as the capture batch.
 
 ```sh
-python -m service.sync page --target 100
-python -m service.sync design --target 100
+python -m service.sync page --target 105
+python -m service.sync design --target 105
 python -m service.catalog --cloud
 python -m service.audit --check-sync
 ```
 
 Sync writes chunks of at most 12 MiB and publishes the digest manifest last. It checks each new upload by downloading the bytes again, then records the digest locally. A cold client restores the private index and downloads pages and design packs on demand. A stale record or digest mismatch is a cache miss. Expiry is seven days from capture for pages and their matching section packs. Re-run the batch and sync commands to renew the library.
 
-With Cloudflare configured, successful query-free API captures and section packs can be uploaded in the background. Query URLs and source-only results stay local. The library indexes only the selected seed batch. `--cloud` sends short site and section descriptions, including titles and excerpts, to [BGE Small](https://developers.cloudflare.com/workers-ai/models/bge-small-en-v1.5/) through Workers AI. Text search sends the query to the same model. Search by example reuses stored vectors. Ranking runs inside FastAPI. No separate vector database is required.
+With Cloudflare configured, successful query-free API captures and section packs can be uploaded in the background. Query URLs and source-only results stay local. The library indexes only the selected seed batch. `--cloud` sends short site and section descriptions, including titles and excerpts, to [BGE Small](https://developers.cloudflare.com/workers-ai/models/bge-small-en-v1.5/) through Workers AI. Semantic text search sends the query to the same model. Semantic search by example reuses stored vectors. Style ranking uses only stored visual features and runs locally. Ranking runs inside FastAPI. No separate vector database is required.
 
 For local-only operation omit the cache configuration and use `python -m service.catalog` without `--cloud`. That builds a keyword index. Workers KV writes and Workers AI requests may incur usage on your account.

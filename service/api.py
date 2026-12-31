@@ -165,14 +165,15 @@ def library():
 
 @app.get('/v1/search',operation_id='find_design_examples')
 def find(q:Annotated[str,Query(max_length=280)]='',kind:Literal['section','site']='section',
+         mode:Literal['semantic','style']='semantic',
          role:Annotated[str|None,Query(max_length=40)]=None,
          similar_to:Annotated[str|None,Query(pattern=r'^[a-f0-9]{32}$')]=None,
          section:Annotated[int|None,Query(ge=1,le=30)]=None,
          limit:Annotated[int,Query(ge=1,le=30)]=8):
-    """Provide a text query or similar_to ID. Add section for a specific example. Paths return the reference."""
+    """Use semantic for subject matter or style for CSS and structure. Provide q or similar_to. Add section to select one example."""
     if bool(q.strip())==bool(similar_to) or (section and not similar_to) or (role and kind=='site'):
         raise HTTPException(422,'Use q or similar_to. Section requires similar_to. Role applies to sections only.')
     try:
-        return search(catalog.load(),q.strip(),kind,role,similar_to,section,limit)
+        return search(catalog.load(),q.strip(),kind,role,similar_to,section,limit,mode)
     except KeyError as exc:
         raise HTTPException(404,exc.args[0])

@@ -23,6 +23,7 @@ async def run():
     find.add_argument('--similar-to')
     find.add_argument('--section', type=int)
     find.add_argument('--kind', choices=['site','section'], default='section')
+    find.add_argument('--mode', choices=['semantic','style'], default='semantic')
     find.add_argument('--role')
     find.add_argument('--limit', type=int, default=5)
     get = commands.add_parser('get', help='Retrieve a relative API path from a search result')
@@ -44,7 +45,7 @@ async def run():
             result=await client.post('/v1/extract',json=dict(url=args.url,output=args.output,refresh=args.refresh))
         elif args.command=='search':
             options = dict(q=args.query, role=args.role, similar_to=args.similar_to, kind=args.kind,
-                           section=args.section,limit=args.limit)
+                           section=args.section,limit=args.limit,mode=args.mode)
             result=await client.get('/v1/search',params={k:v for k,v in options.items() if v is not None})
         else:
             if not args.path.startswith('/v1/') or '\\' in args.path:

@@ -7,10 +7,12 @@ import math
 import os
 import tempfile
 import time
+import zipfile
 from urllib.parse import urlsplit
 
 from .cloud import Cloud, verify_upload
 from .paths import DATA, WEEK
+from .profiles import description, visual
 from .store import metadata, path_for, valid
 
 KEY = 'index/' + '0' * 32
@@ -34,7 +36,7 @@ def describe(section):
         flags.append('tiers plans subscription')
     if section['counts'].get('cards', 0) > 1:
         flags.append('card grid')
-    return dict(number=section['number'], role=section['role'], title=section['title'][:140],
+    return dict(visual=visual(section), number=section['number'], role=section['role'], title=section['title'][:140],
                 tags=sorted(set(section['tags'] + flags)), excerpt=' '.join(section['excerpt'].split())[:175],
                 heading_size=size, height=section['height'])
 
@@ -51,6 +53,9 @@ def documents(batch):
         if any(urlsplit(info[k]).query for k in ('url', 'final_url')):
             raise ValueError('Only public, query-free seed pages can be indexed')
         site = {k: info[k] for k in ('id', 'url', 'title', 'mode', 'created', 'missing', 'broken_images')}
+        with zipfile.ZipFile(page) as z:
+            source = z.read('source.html').decode('utf-8', 'replace')
+        site['description'] = description(source, info['sections'], info['title'])
         site['sections'] = [describe(s) for s in info['sections']]
         result.append(site)
     return result
@@ -58,14 +63,17 @@ def documents(batch):
 
 def text(item):
     if 'sections' in item:
-        sections = item['sections']
-        return ' '.join([urlsplit(item['url']).hostname, item['title'],
-                         *(s['role'] for s in sections), *(s['title'] for s in sections[:8])])[:530]
+        return ' '.join([item['title'], item.get('description','')])[:530]
     return ' '.join([item['role'], *item['tags'], item['heading_size'], item['title'], item['excerpt']])[:530]
 
 
 def embed(cloud, texts):
+    # The Worker checks length in UTF-16 code units, including astral symbols.
+    texts = [v.encode('utf-16-le')[:1536].decode('utf-16-le','ignore') for v in texts]
     request = json.dumps(texts, ensure_ascii=False).encode()
+    if len(request)>65536 and len(texts)>1:
+        mid=len(texts)//2
+        return embed(cloud,texts[:mid])+embed(cloud,texts[mid:])
     vectors = json.loads(cloud.request('POST', 'embed', request))
     if len(vectors) != len(texts):
         raise ValueError('Unexpected vector count')
