@@ -2,6 +2,7 @@
 import base64,json,re,sys
 from pathlib import Path
 from disclosures import ACCORDION
+from entrances import ENTRANCES
 from playwright.sync_api import sync_playwright
 from variables import REPEATS,BINDINGS,RENDER,encode,extract_sources,build
 
@@ -63,10 +64,16 @@ DISCOVER = r"""group=>{
    if(!e.innerText.trim()&&!e.querySelector('svg,img,video,canvas,iframe,button,input')&&
       getComputedStyle(e).backgroundImage==='none'&&e.offsetHeight<180&&!e.children.length)continue
    // Only the disposable service DOM can be wrapped. Legacy callers reuse live selectors.
-   if(group&&next&&e.nextElementSibling===next&&e.matches('h2,h3')&&
-      next.matches('p,ul,ol,div')&&!next.querySelector('h2,h3')){
+   if(group&&next&&e.matches('h2,h3')&&next.parentElement===e.parentElement&&
+      !next.matches('h1,h2,h3,header,nav,footer,section')){
       const wrap=document.createElement('section')
-      e.before(wrap);wrap.append(e,next);e=wrap;i++
+      e.before(wrap);wrap.append(e)
+      while(i+1<regions.length){
+        const sibling=regions[i+1]
+        if(sibling.parentElement!==wrap.parentElement||sibling.matches('h1,h2,h3,header,nav,footer,section'))break
+        wrap.append(sibling);i++
+      }
+      e=wrap
    }else if(group&&next&&e.nextElementSibling===next&&e.matches('section,div')&&next.matches('section,div')&&
       (e.querySelector('h2,h3')||(e.innerText.trim()&&e.offsetHeight<140&&!next.innerText.trim()))&&
       !e.querySelector('a,button,input,img,video,h1')&&e.innerText.length<200&&
@@ -330,6 +337,7 @@ def compile_region(page,folder,index,source,sections,plans):
         if 'data-slot="accordion-trigger"' in chunk['shape'] or 'accordion-trigger' in str(chunk['loops']):
             tail+='<script>'+ACCORDION+'</script>'
         tail+=controller(source,chunk['shape'])
+        tail+='<script>'+ENTRANCES+'</script>'
         selectors=plans.get('reveal',[])
         if selectors:
             tail+='<script>if(!matchMedia("(prefers-reduced-motion: reduce)").matches)for(const e of document.querySelectorAll('+json.dumps(','.join(selectors))+'))e.classList.add("reveal","is-in")</script>'

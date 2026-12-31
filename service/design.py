@@ -9,6 +9,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from .paths import DATA
 from sections import identify, compile_region, sample
+from stylesheets import inline_imports
 
 
 # Replace large binary payloads with stable references before passing sections
@@ -65,6 +66,9 @@ DESCRIBE = r"""e=>{
  const q=sel=>all.filter(x=>x.matches(sel)).length
  const headings=all.filter(x=>x.matches('h1,h2,h3')).slice(0,5).map(x=>x.innerText.trim().slice(0,105))
  return {headings,styles,grouped:e.hasAttribute('data-grouped-bands'),examples:!!first('pre code,pre[class],code[class]'),
+  cues:[...new Set(all.slice(0,200).flatMap(x=>
+    [x.localName, ...String(x.className).split(/[^a-zA-Z]+/)].filter(k=>
+     /^(bento|marquee|ticker|stats|metrics|quotes?|blockquote|counter|posts?|blog|news|cta|download|picker|sticky)$/i.test(k))))],
   layouts:[...new Set(all.slice(0,40).map(x=>getComputedStyle(x).display))],footer:!!e.closest('footer,[role=contentinfo]')&&!e.matches('section'),excerpt:e.innerText.trim().slice(0,320),width:e.offsetWidth,height:e.offsetHeight,
   label:[e.id,e.getAttribute('aria-label'),e.className].join(' ').slice(0,160),
   counts:{links:q('a'),buttons:q('button,[role=button]'),images:q('img,picture'),videos:q('video,canvas'),
@@ -77,10 +81,67 @@ DESCRIBE = r"""e=>{
   motion:e.getAnimations({subtree:true}).length>0}
 }"""
 
+VISIBLE_STATE = r"""root=>{
+ const states=window.__exportStates ||= new WeakMap()
+ const visible=el=>{
+    const box=el.getBoundingClientRect()
+    return box.bottom>0 && box.top<innerHeight && box.width>0 && box.height>0
+ }
+ for(const el of [root,...root.querySelectorAll('[style*="opacity"]')]){
+    if(visible(el)&&el.style.opacity!==''&&Number(el.style.opacity)>.96&&!el.closest('[aria-hidden=true]')){
+       states.set(el,{style:el.getAttribute('style')})
+    }
+ }
+ for(const el of root.querySelectorAll('video,canvas')){
+   if(!visible(el)||el.style.backgroundImage||el.poster||el.clientWidth<50||el.clientHeight<50)continue
+   try{
+     let canvas=el
+     if(el.localName==='video'){
+       if(el.readyState<2)continue
+       canvas=document.createElement('canvas')
+       canvas.width=el.videoWidth;canvas.height=el.videoHeight
+       canvas.getContext('2d').drawImage(el,0,0)
+     }
+     if(canvas.width*canvas.height>2500000)continue
+     const frame=canvas.toDataURL('image/webp',.9)
+     if(frame.length>100&&frame.length<2500000)states.set(el,{frame})
+   }catch{}
+ }
+}"""
+
+
 SNAPSHOT = r"""()=>{
  const doc=document.documentElement.cloneNode(true)
+ // Restore only states actually observed while the same node was on screen.
+ // A scroll callback may hide the hero again before the final DOM clone.
+ const nodes=doc.querySelectorAll('*')
+ document.documentElement.querySelectorAll('*').forEach((el,i)=>{
+   const saved=window.__exportStates?.get(el)
+   if(!saved)return
+   if(saved.style && Number(el.style.opacity)<0.1 && el.style.opacity!==''){
+      nodes[i].setAttribute('style',saved.style)
+   }
+   if(saved.frame){
+     if(el.localName==='video')nodes[i].setAttribute('poster',saved.frame)
+     else nodes[i].style.backgroundImage='url("'+saved.frame+'")'
+     nodes[i].style.backgroundSize='100% 100%'
+   }
+ })
  const styles=[...document.styleSheets,...document.adoptedStyleSheets].map(s=>{
-   try{const css=[...s.cssRules].map(r=>r.cssText).join('\n')
+   try{
+     let css=[...s.cssRules].map(r=>r.cssText).join('\n')
+     // CSSOM expands shorthands containing var() into empty longhands when
+     // a later property overrides part of the shorthand. Use the authored
+     // declarations when they still describe the live sheet.
+     const raw=s.ownerNode?.textContent
+     if(raw && /(?:^|[;{])\s*[a-z][\w-]*:\s*;/i.test(css)){
+       const probe=document.implementation.createHTMLDocument('')
+       const style=probe.createElement('style')
+       style.textContent=raw
+       probe.head.append(style)
+       const rules=style.sheet?.cssRules
+       if(rules?.length===s.cssRules.length && [...rules].every((r,i)=>r.cssText===s.cssRules[i].cssText))css=raw
+     }
      return s.media?.mediaText?'@media '+s.media.mediaText+'{'+css+'}':css
    }catch{return s.ownerNode?.textContent||''}
  }).join('\n')
@@ -107,6 +168,14 @@ def role(tag, info, index):
     if re.search(r'\bfaq[s]?\b|frequently asked|common questions',title):return 'faq'
     if index<3 and (c['h1'] or (c['headings']==1 and info['height']>=500 and c['links']<=4
                                 and not info.get('grouped') and not info.get('examples'))):return 'hero'
+    cues=set(info.get('cues',[]))
+    if 'bento' in cues:return 'bento'
+    if cues&{'ticker','marquee'} and not c['headings']:return 'marquee'
+    if not c['headings'] and info['height']<300 and re.search(r'(.{8,}?)\s+\1',info['excerpt']):return 'marquee'
+    if cues&{'posts','blog','news'} and (c['cards']>=2 or c['headings']>=3):return 'news'
+    if cues&{'download','picker'} and 'download' in info['excerpt'].lower():return 'download'
+    if 'cta' in cues or (index>1 and 0<c['links']<=3 and c['headings']==1 and info['height']<480 and
+        re.search(r'get started|start free|try free|sign up|contact sales|learn more',info['excerpt'],re.I)):return 'cta'
     if c['questions'] and not c['h1'] and info['excerpt'].count('?') >= 2:return 'faq'
     if re.search(r'\bsponsors?\b|in partnership with',info['excerpt'][:90],re.I):return 'sponsors'
     if re.search(r'^(start building|welcome to|ready to)',heading,re.I) and c['links']<=3:return 'cta'
@@ -165,7 +234,14 @@ def analyze(browser,folder,record,archive):
     if not regions:raise ValueError('No usable section boundaries')
     truncated=len(regions)>30
     regions=regions[:30]
-    initial=page.evaluate(SNAPSHOT) if record.get('mode')=='interactive' else None
+    # Some apps replace the DOM during offline hydration. Capture both the
+    # fallback markup and the measurements in the same browser task.
+    paths = [r['path'] for r in regions]
+    initial = None
+    if record.get('mode')=='interactive':
+        initial, baseline = page.evaluate(
+            'paths=>[('+SNAPSHOT+')(),paths.map(path=>{const el=document.querySelector(path);'
+            'return el?('+DESCRIBE+')(el):null})]', paths)
     samples={}
     errors=[]
     for i,region in enumerate(regions):
@@ -173,19 +249,31 @@ def analyze(browser,folder,record,archive):
             root=page.locator(region['path'])
             root.evaluate('e=>e.scrollIntoView({block:"center",behavior:"instant"})')
             page.wait_for_timeout(90)
+            if initial:
+                if root.locator('video').count():page.wait_for_timeout(450)
+                root.evaluate(VISIBLE_STATE)
             samples[i]=summarize(region,root.evaluate(DESCRIBE),i)
         except Exception as exc:
             errors.append([i+1,type(exc).__name__])
     page.evaluate('scrollTo({top:0,behavior:"instant"})')
     page.wait_for_timeout(250)
-    html,css=page.evaluate(SNAPSHOT)
-    if initial and len(html)<len(initial[0])*0.15:
+    if initial:
+        try:
+            page.wait_for_function('''()=>[...document.querySelectorAll("h1")].every(h=>{
+              if(!h.offsetWidth||h.getBoundingClientRect().top>innerHeight)return true
+              for(let n=h;n;n=n.parentElement)if(Number(getComputedStyle(n).opacity)<.98)return false
+              return true
+            })''',timeout=2000)
+        except Exception:
+            pass
+    (html,css), complete = page.evaluate(
+        'paths=>[('+SNAPSHOT+')(),paths.every(path=>document.querySelector(path))]', paths)
+    if initial and (not complete or len(html)<len(initial[0])*0.15):
         html,css=initial
-        for i,region in enumerate(regions):
-            if i not in samples:
-                kind=('footer' if 'footer' in region['title'].lower() else 'content')
-                samples[i]=dict(number=i+1,role=kind,tag=region['tag'],tags=[kind],title=region['title'],
-                                styles={},counts={},headings=[],excerpt='',height=region['height'],initial_snapshot=True)
+        for i,info in enumerate(baseline):
+            if info:
+                samples[i]={**summarize(regions[i],info,i),'initial_snapshot':True}
+        samples=dict(sorted(samples.items()))
     plans={}
     if '<details' in html and record['mode']=='interactive':
         # Revisit the isolated page to record native open/close animations without
@@ -197,7 +285,7 @@ def analyze(browser,folder,record,archive):
     page.close()
     res=Resources()
     html=res.separate(html)
-    css=res.css(res.separate(css))
+    css=res.css(res.separate(inline_imports(css)))
     html=re.sub(r' style="([^"]*)"',lambda m:' style="'+res.css(m[1])+'"',html)
     if len(html)>6_000_000:raise ValueError('Rendered DOM too large for section reference')
     compiler=browser.new_page(offline=True)

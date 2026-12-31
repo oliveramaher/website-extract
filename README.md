@@ -52,7 +52,7 @@ Blocked requests, non-HTML responses, challenges, timeouts and pages with insuff
 
 ## Use sections in an agent
 
-Start with `GET /v1/pages/{id}/sections`. The first request analyzes the saved DOM. Each candidate has a number, a role, text samples, measured styles, counts and tags. Inspect `skipped` and `truncated` before assuming complete coverage. Boundaries use visible DOM children and landmarks, with at most 30 candidates. Labels use rules and can be wrong.
+Start with `GET /v1/pages/{id}/sections`. The first request analyzes the saved DOM. Each candidate has a number, a role, text samples, measured styles, counts and tags. Inspect `skipped` and `truncated` before assuming complete coverage. The extractor follows stacked landmarks through nested wrappers, groups headings with their content and keeps side-by-side columns together. It reports at most 30 candidates. Labels use rules and can be wrong.
 
 | Request below `/v1/pages/{id}` | Use |
 | --- | --- |
@@ -95,6 +95,8 @@ python -m service.catalog
 python -m service.gallery
 python -m service.audit
 ```
+
+Run `python -m service.render_audit --jobs 2` to open the standalone HTML files in offline Chromium at 1512 × 862. Add `--id CAPTURE_ID` for one site. It emits one JSON line per section. The review list flags large height changes, lost content, missing or hidden headings, and heading size changes for manual inspection. It allows entrance animations to run. A flag can reflect intentional responsive styling or a container stretching to fill the viewport. The audit never blocks extraction.
 
 Open `data/Library.html` to browse the original homepage screenshots offline. Filter by section, search headings, or select a row to copy a ZIP download command. The gallery embeds private previews. Keep it out of Git.
 

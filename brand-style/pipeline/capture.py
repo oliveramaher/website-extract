@@ -18,6 +18,8 @@ def visual_track(body,mime):
 from urllib.parse import urljoin,urlsplit
 from pathlib import Path
 from disclosures import offline_accordion
+from stylesheets import local_css
+from entrances import offline_entrances
 from playwright.sync_api import sync_playwright
 here=Path(__file__).parent
 def run(browser,url,folder,*,whole_only=False,service=False):
@@ -173,12 +175,7 @@ def run(browser,url,folder,*,whole_only=False,service=False):
             original=json.dumps(urlsplit(key).path)
             body=(';((s,path)=>{if(!s)return;const get=s.getAttribute.bind(s);s.getAttribute=k=>k==="src"?path:get(k);Object.defineProperty(s,"src",{value:new URL(path,"https://offline.invalid").href})})(document.currentScript,'+original+');\n').encode()+body
         return 'data:'+mime+';base64,'+base64.b64encode(body).decode()
-    def css(key):
-        def replace(m):
-            path=urljoin(key,m[1])
-            return 'url("'+data(path)+'")' if path in resources else m[0]
-        return re.sub(r"""url\(["']?([^"')]+)["']?\)""",replace,resources[key][1].decode())
-    styles={k:css(k) for k,(mime,v) in resources.items() if mime=='text/css'}
+    styles={k:local_css(k,resources,data) for k,(mime,v) in resources.items() if mime=='text/css'}
     assets={k:data(k) for k in resources if k not in styles}
     print(len(styles),'styles',len(assets),'assets')
     # Parse inertly, preserving original markup before scripts create dynamic content.
@@ -238,14 +235,14 @@ def run(browser,url,folder,*,whole_only=False,service=False):
         copy.querySelectorAll('script,iframe,object,embed,base,meta[http-equiv]').forEach(x=>x.remove())
         return '<!doctype html>'+copy.outerHTML}''',frames)
         static=p.evaluate(BUNDLE,[rendered,url,styles,media])
-        (folder/'snapshot.html').write_text(offline_accordion(static))
+        (folder/'snapshot.html').write_text(offline_entrances(offline_accordion(static)))
     p.close()
     prepare(folder)
 def prepare(folder):
     doc=(folder/'bundle.html').read_text()
     runtime=RUNTIME
     doc=doc.replace('<script ', '<script>'+runtime+'</script><script ',1)
-    (folder/'page.html').write_text(offline_accordion(doc))
+    (folder/'page.html').write_text(offline_entrances(offline_accordion(doc)))
 
 
 BUNDLE = r"""([html,url,css,assets])=>{

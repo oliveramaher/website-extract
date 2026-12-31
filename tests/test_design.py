@@ -103,3 +103,58 @@ class DesignTests(unittest.TestCase):
             self.assertEqual([s['title'] for s in items], ['nav','Hero','Features','Reviews','footer'])
             self.assertEqual(page.locator(items[2]['path']+' article').count(),2)
             browser.close()
+
+    def test_imports_keep_relative_assets_conditions_and_order(self):
+        from stylesheets import inline_imports, local_css
+        root = 'https://example.org/theme/main.css'
+        resources = {
+            root: ('text/css', b'@import "nested/text.css" layer(type) screen; .end{}'),
+            'https://example.org/theme/nested/text.css':
+                ('text/css', b'@import url(../shared.css); @font-face{src:url(../body.woff2)}'),
+            'https://example.org/theme/shared.css': ('text/css', b'.first{color:red}'),
+            'https://example.org/theme/body.woff2': ('font/woff2', b'font')
+        }
+        def asset(url):
+            self.assertTrue(url.endswith('/theme/body.woff2'))
+            return 'data:font/woff2;base64,Zm9udA=='
+        css = inline_imports('.earlier{}' + local_css(root, resources, asset))
+        self.assertNotIn('@import', css)
+        self.assertIn('@layer type', css)
+        self.assertIn('@media screen', css)
+        self.assertIn('data:font/woff2;base64,Zm9udA==', css)
+        self.assertLess(css.index('.first'), css.index('.end'))
+
+    def test_visible_snapshot_and_authored_grid(self):
+        from entrances import offline_entrances
+        from sections import identify
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            view = browser.new_page(offline=True)
+            view.set_content("""<style>.grid{grid:var(--columns);grid-auto-rows:auto}
+              h2,article{height:80px}</style>
+              <main><h2 style="opacity:1">Intro</h2><article>One</article><article>Two</article>
+              <h2>End</h2><article>Three</article></main>""")
+            items = identify(view, group=True)
+            self.assertEqual(len(items), 2)
+            self.assertEqual(view.locator(items[0]['path']+' article').count(), 2)
+            view.locator('main').evaluate(design.VISIBLE_STATE)
+            view.locator('h2').first.evaluate("h=>h.style.opacity='0'")
+            html, css = view.evaluate(design.SNAPSHOT)
+            self.assertIn('grid:var(--columns)', css)
+            self.assertIn('opacity:1', html)
+            self.assertNotIn('opacity: 0', html)
+            view.set_content(offline_entrances("""<html><body>
+              <style>@keyframes appear{from{opacity:0}to{opacity:1}}
+              h1,h2{animation:appear .08s paused both}</style>
+              <main><h1>Visible</h1></main><aside aria-hidden="true"><h2>Hidden</h2></aside>
+              </body></html>"""))
+            view.wait_for_function("getComputedStyle(document.querySelector('h1')).opacity==='1'",timeout=2500)
+            self.assertEqual(view.locator('h2').evaluate('h=>getComputedStyle(h).opacity'), '0')
+            browser.close()
+
+    def test_audit_reports_significant_layout_changes(self):
+        from service.render_audit import issues
+        sample = dict(height=800, excerpt='Title', styles={'heading':{'size':'36px'}})
+        self.assertEqual(issues(sample,dict(sample,height=804)), [])
+        self.assertEqual(issues(sample,dict(height=200,excerpt='',styles={})),
+                         ['height','empty','heading absent'])
