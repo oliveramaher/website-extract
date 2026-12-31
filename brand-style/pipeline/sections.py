@@ -5,23 +5,80 @@ from disclosures import ACCORDION
 from playwright.sync_api import sync_playwright
 from variables import REPEATS,BINDINGS,RENDER,encode,extract_sources,build
 
-def identify(page):
-    return page.evaluate(DISCOVER.replace('//REPEATS',REPEATS))
+def identify(page, *, group=False):
+    return page.evaluate(DISCOVER.replace('//REPEATS',REPEATS),group)
 
-DISCOVER = r"""()=>{
+DISCOVER = r"""group=>{
  const visible=e=>e.offsetHeight>24&&e.offsetWidth>innerWidth*.3&&!(getComputedStyle(e).position==="fixed"&&!e.innerText.trim())
- const path=e=>e===document.body?'body':path(e.parentElement)+'>'+e.localName+':nth-of-type('+([...e.parentElement.children].filter(x=>x.localName===e.localName).indexOf(e)+1)+')'
+ const path=e=>e===document.body?'body':path(e.parentElement)+'>'+e.localName+':nth-of-type('+([...e.parentElement.children].filter(c=>c.localName===e.localName).indexOf(e)+1)+')'
  const main=document.querySelector('main,[role=main]')||document.body
- function split(e){
-   const parts=[...e.children].filter(visible)
-   if(parts.length===1&&parts[0].children.length>0&&!parts[0].matches('section,article'))return split(parts[0])
-   if(parts.length>1&&parts.some(c=>c.matches('nav,header,footer'))){
-     return parts.flatMap(c=>c.localName==='div'&&c.offsetHeight>innerHeight*2&&c.offsetHeight>e.offsetHeight*.7?split(c):[c])
-   }
-   return parts
+ const children=e=>[...e.children].filter(visible)
+ const stacked=parts=>parts.every((el,i)=>!i||el.getBoundingClientRect().top>=parts[i-1].getBoundingClientRect().bottom-8)
+ function split(e,depth=0){
+   const parts=children(e)
+   if(!parts.length||depth>12)return [e]
+   if(parts.length===1&&parts[0].children.length&&
+      (!parts[0].matches('section,article')||parts[0].offsetHeight>innerHeight*2))return split(parts[0],depth+1)
+   // Do not turn every paragraph or feed entry in a long article into a section.
+   if(depth>0&&parts.length>5&&parts.filter(x=>x.matches('p,pre,details,article,li')).length>parts.length*.5)return [e]
+   return parts.flatMap(c=>{
+     const items=children(c)
+     if(c.matches('footer')&&items.length===2&&items[0].matches('section')&&
+         items[0].querySelector('h2,h3')&&items[1].querySelectorAll('a').length>=3)return items
+     if(!c.matches('div,article,main,section'))return [c]
+     if(c.offsetHeight<innerHeight*2){
+       // A short standalone closing CTA may share a background with the gallery.
+       if(c.offsetHeight>innerHeight && items.length===1){
+         const pair=[...items[0].children].filter(x=>x.offsetHeight>70&&x.offsetWidth>150)
+         if(pair.length===2&&stacked(pair)&&pair.every(x=>x.querySelector('h2'))&&
+            pair[0].querySelectorAll('img').length>=3&&pair[1].querySelector('a,button')&&
+            pair[1].innerText.length<140)return pair
+       }
+       return [c]
+     }
+     // Descend through layout shells, keeping side-by-side columns and lists intact.
+     let inner=c
+     for(let i=0;i<8;i++){
+       const kids=children(inner)
+       if(kids.length!==1||kids[0].offsetHeight<inner.offsetHeight*.8)break
+       inner=kids[0]
+     }
+     const bands=children(inner)
+     const headed=bands.filter(x=>x.querySelector('h1,h2')||x.matches('header,footer,section'))
+     if(bands.length>5&&bands.filter(x=>x.matches('p,pre,details,article,li')).length>bands.length*.5)return [c]
+     const pageShell=c.matches('div')&&c.offsetHeight>e.offsetHeight*.7&&parts.some(p=>p.matches('header,footer,nav'))
+     if(pageShell&&bands.length>1)return split(inner,depth+1)
+     if(bands.length>=2&&headed.length>=2&&stacked(bands)&&
+         bands.every(x=>x.offsetWidth>=inner.offsetWidth*.65))return split(inner,depth+1)
+     return [c]
+   })
  }
- const regions=new Set([...split(main),...[...document.querySelectorAll('header,footer')].filter(e=>!main.contains(e)&&visible(e))])
- return [...regions].sort((a,b)=>a.compareDocumentPosition(b)&4?-1:1).map(e=>{
+ const external=[...document.querySelectorAll('header,nav,footer,[role=navigation],[role=contentinfo]')]
+   .filter(e=>!main.contains(e)&&!e.contains(main)&&visible(e))
+ const regions=[...new Set([...split(main),...external.filter(e=>!external.some(x=>x!==e&&x.contains(e)))])]
+   .sort((a,b)=>a.compareDocumentPosition(b)&4?-1:1)
+ const result=[]
+ for(let i=0;i<regions.length;i++){
+   let e=regions[i],next=regions[i+1]
+   if(!e.innerText.trim()&&!e.querySelector('svg,img,video,canvas,iframe,button,input')&&
+      getComputedStyle(e).backgroundImage==='none'&&e.offsetHeight<180&&!e.children.length)continue
+   // Only the disposable service DOM can be wrapped. Legacy callers reuse live selectors.
+   if(group&&next&&e.nextElementSibling===next&&e.matches('h2,h3')&&
+      next.matches('p,ul,ol,div')&&!next.querySelector('h2,h3')){
+      const wrap=document.createElement('section')
+      e.before(wrap);wrap.append(e,next);e=wrap;i++
+   }else if(group&&next&&e.nextElementSibling===next&&e.matches('section,div')&&next.matches('section,div')&&
+      (e.querySelector('h2,h3')||(e.innerText.trim()&&e.offsetHeight<140&&!next.innerText.trim()))&&
+      !e.querySelector('a,button,input,img,video,h1')&&e.innerText.length<200&&
+      e.offsetHeight<innerHeight*.55&&!next.querySelector('h1,h2')&&
+      (next.querySelector('img,svg,video')||next.querySelectorAll('h3,h4,article').length>=2)){
+      const wrap=document.createElement('section')
+      wrap.dataset.groupedBands='true'
+      e.before(wrap);wrap.append(e,next);e=wrap;i++
+   }
+   result.push(e)
+ }
+ return result.map(e=>{
 //REPEATS
    return {path:path(e),tag:e.localName,height:e.offsetHeight,title:e.querySelector('h1,h2,h3')?.innerText||e.id||e.localName,groups}
  })

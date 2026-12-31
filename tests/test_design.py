@@ -86,3 +86,20 @@ class DesignTests(unittest.TestCase):
             self.assertEqual(trigger.get_attribute('aria-expanded'), 'true')
             self.assertEqual(view.locator('[data-slot=accordion-content]').get_attribute('data-state'), 'closed')
             browser.close()
+
+    def test_extract_bands_without_splitting_columns(self):
+        from sections import identify
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.set_content("""<style>nav,footer{height:60px}.band{height:760px}
+                .grid{display:grid;grid-template-columns:1fr 1fr;height:800px}</style>
+                <nav>Menu</nav><main><article><div><div class="band"><h1>Hero</h1></div>
+                <section><h2>Features</h2></section><section class="grid">
+                <article><h3>One</h3></article><article><h3>Two</h3></article></section>
+                <div class="band"><h2>Reviews</h2></div></div></article>
+                <footer>Contact</footer></main>""")
+            items = identify(page,group=True)
+            self.assertEqual([s['title'] for s in items], ['nav','Hero','Features','Reviews','footer'])
+            self.assertEqual(page.locator(items[2]['path']+' article').count(),2)
+            browser.close()
