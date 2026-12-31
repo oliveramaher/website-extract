@@ -21,11 +21,25 @@ def inspect_offline(browser, file):
         page.wait_for_timeout(750)
         page.evaluate('scrollTo({top:0,behavior:"instant"})')
         page.wait_for_timeout(950)
-        return page.evaluate("""()=>({text:document.body.innerText.trim().slice(0,2500),
+        return page.evaluate("""()=>({text:document.body.innerText.trim().slice(0,80000),
           height:document.documentElement.scrollHeight,images:document.images.length,
-          broken:[...document.images].filter(e=>e.offsetWidth&&e.complete&&!e.naturalWidth).length})""")
+          broken:[...document.images].filter(e=>e.offsetWidth&&e.complete&&(!e.naturalWidth||(e.naturalWidth===1&&e.offsetWidth>50&&e.offsetHeight>16))).length})""")
     finally:
         page.close()
+
+
+def needs_snapshot(live, offline, coverage):
+    return (coverage < 0.90 or len(offline['text']) < 30 or offline.get('broken', 0) > 0
+            or offline.get('height', 0) < live['height'] * 0.94)
+
+
+def prefer_snapshot(live, current, snapshot, coverage, alternate):
+    if not snapshot.get('text') or alternate < coverage - 0.025:
+        return False
+    height = live['height']
+    restored = (current.get('height', 0) < height * 0.94 and
+                abs(snapshot['height']-height) < abs(current.get('height', 0)-height) * 0.5)
+    return alternate > coverage + 0.05 or restored or snapshot['broken'] < current.get('broken', 0)
 
 
 def capture(url, folder):
@@ -41,9 +55,12 @@ def capture(url, folder):
         except Exception:
             offline={'text':''}
         mode='interactive'
-        if score(offline)<0.65 or len(offline['text'])<30 or offline.get('height',0)<live['height']*0.45:
-            fallback=inspect_offline(b,folder/'snapshot.html')
-            if score(fallback)>score(offline):
+        if needs_snapshot(live, offline, score(offline)):
+            try:
+                fallback=inspect_offline(b,folder/'snapshot.html')
+            except Exception:
+                fallback={'text':''}
+            if prefer_snapshot(live,offline,fallback,score(offline),score(fallback)):
                 mode='rendered'
                 offline=fallback
                 (folder/'snapshot.html').replace(folder/'page.html')
@@ -56,6 +73,8 @@ def capture(url, folder):
                   broken_images=offline['broken'])
         (folder/'record.json').write_text(json.dumps(info,ensure_ascii=False))
         with zipfile.ZipFile(folder/'page.zip','w',zipfile.ZIP_DEFLATED,compresslevel=3) as z:
+            for script in (folder/'scripts').glob('*'):
+                z.write(script,'scripts/'+script.name)
             for name in ['record.json','page.html','source.html','media.json','preview.jpg']:
                 z.write(folder/name,name)
         print(info,flush=True)

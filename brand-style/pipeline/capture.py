@@ -78,7 +78,8 @@ def run(browser,url,folder,*,whole_only=False,service=False):
             (folder/'icons.svg').write_bytes(r.body())
             (folder/'sprite-path.txt').write_text(sprites[0])
     if service:
-        info=p.evaluate('''()=>({title:document.title,text:document.body.innerText.trim().slice(0,2500),
+        p.evaluate('''async()=>{await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,2000))])}''')
+        info=p.evaluate('''()=>({title:document.title,text:document.body.innerText.trim().slice(0,80000),
           height:document.documentElement.scrollHeight,images:document.images.length})''')
         if re.search(r'just a moment|access denied|robot check|captcha|attention required|request blocked|security checkpoint|403 forbidden',info['title'],re.I) or len(info['text'])<30:
             raise ValueError('Challenge or insufficient visible content')
@@ -189,6 +190,17 @@ def run(browser,url,folder,*,whole_only=False,service=False):
     if media:
         boot='<script>('+MEDIA_RUNTIME+')(...'+payload+')</script>'
         doc=doc.replace('</head>',boot+'</head>',1) if '<script' not in doc else doc.replace('<script',boot+'<script',1)
+    if service:
+        # Keep the original downloaded JS even if the preferred preview is static.
+        scripts={k:v for k,(mime,v) in resources.items() if 'javascript' in mime}
+        if scripts:
+            directory=folder/'scripts'
+            directory.mkdir(exist_ok=True)
+            index={}
+            for n,(name,body) in enumerate(scripts.items()):
+                (directory/f'{n}.js').write_bytes(body)
+                index[f'{n}.js']=name
+            (directory/'index.json').write_text(json.dumps(index))
     (folder/'bundle.html').write_text(doc)
     if snapshot:
         rendered=p.evaluate(BUNDLE,[snapshot,url,styles,{k:v for k,v in assets.items() if 'javascript' not in v[:60]}])
@@ -197,9 +209,34 @@ def run(browser,url,folder,*,whole_only=False,service=False):
         (folder/'rendered.html').unlink()
     (folder/"url.txt").write_text(url)
     if service:
-        rendered=p.evaluate('''()=>{const copy=document.documentElement.cloneNode(true);
+        # A cloned canvas has no drawing buffer. Keep one visible frame in the
+        # static fallback only. Never replace the original script-driven canvas.
+        frames={}
+        for i,node in enumerate(p.locator('canvas').all()[:8]):
+            box=node.bounding_box()
+            if not box or min(box['width'],box['height'])<60 or box['width']*box['height']>2400000:continue
+            try:
+                raw_frame=node.screenshot(timeout=2200)
+                frames[str(i)]='data:image/png;base64,'+base64.b64encode(raw_frame).decode()
+            except Exception:
+                continue
+        if frames:
+            p.evaluate('scrollTo({top:0,behavior:"instant"})')
+            p.wait_for_timeout(400)
+        rendered=p.evaluate('''frames=>{const copy=document.documentElement.cloneNode(true);
+        copy.querySelectorAll('canvas').forEach((el,i)=>{
+          if(frames[i])el.style.background='center / 100% 100% no-repeat url("'+frames[i]+'")'
+        })
+        const imgs=copy.querySelectorAll('img')
+        document.querySelectorAll('img').forEach((img,i)=>{
+          // Preserve lazy loaders' actual choice, including when src is a spacer GIF.
+          if(img.naturalWidth>1 && img.currentSrc.startsWith('https:')){
+            imgs[i].src=img.currentSrc
+            imgs[i].loading='eager'
+          }
+        })
         copy.querySelectorAll('script,iframe,object,embed,base,meta[http-equiv]').forEach(x=>x.remove())
-        return '<!doctype html>'+copy.outerHTML}''')
+        return '<!doctype html>'+copy.outerHTML}''',frames)
         static=p.evaluate(BUNDLE,[rendered,url,styles,media])
         (folder/'snapshot.html').write_text(offline_accordion(static))
     p.close()
@@ -236,10 +273,20 @@ BUNDLE = r"""([html,url,css,assets])=>{
        if(assets[key]){if(e.matches('script'))e.dataset.archive=value;e.setAttribute(attr,assets[key])}
        else if(e.matches('script'))e.remove()
      }
-     if(e.hasAttribute('srcset'))e.setAttribute('srcset',e.getAttribute('srcset').split(',').map(s=>{
-       const [value,...rest]=s.trim().split(/\s+/)
-       return [assets[abs(value)]||value,...rest].join(' ')
-     }).join(', '))
+     const set=e.getAttribute('srcset')
+     if(set&&e.matches('picture > source')&&set.startsWith('data:image/gif;base64,')&&set.length<155){
+       const fallback=e.parentElement.querySelector('img')?.getAttribute('src')
+       if(fallback&&(assets[abs(fallback)]||fallback.startsWith('data:image/')))e.remove()
+     }
+     if(set&&!set.includes('data:')){
+       const saved=set.split(',').map(s=>{
+         const [value,...rest]=s.trim().split(/\s+/)
+         const local=assets[abs(value)]
+         return local?[local,...rest].join(' '):null
+       }).filter(Boolean)
+       if(saved.length)e.setAttribute('srcset',saved.join(', '))
+       else e.removeAttribute('srcset')
+     }
    }
  }
  process(doc)
